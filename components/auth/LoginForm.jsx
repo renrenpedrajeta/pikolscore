@@ -1,5 +1,7 @@
 'use client';
 
+import { PLAYER_PORTAL_ENABLED } from '@/config/features';
+
 import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -144,7 +146,9 @@ export function LoginForm({ initialMode = 'signin' }) {
           setIsGoogleLoading(false);
           setIsLoading(false);
           setPasswordError(
-            'This account is registered as a player. Sign in through the player portal.'
+            PLAYER_PORTAL_ENABLED
+              ? 'This account is registered as a player. Sign in through the player portal.'
+              : 'Player sign-in is currently unavailable. Please use an umpire account.'
           );
           return;
         }
@@ -288,7 +292,9 @@ export function LoginForm({ initialMode = 'signin' }) {
         await supabase.auth.signOut();
         await handleExpiredFallback(
           account,
-          'This account is registered as a player. Sign in through the player portal.'
+          PLAYER_PORTAL_ENABLED
+              ? 'This account is registered as a player. Sign in through the player portal.'
+              : 'Player sign-in is currently unavailable. Please use an umpire account.'
         );
         return;
       }
@@ -447,7 +453,7 @@ export function LoginForm({ initialMode = 'signin' }) {
         }
 
         if (data?.session) {
-          let dest = '/matches';
+          let dest = '/modes';
           if (data.session.user) {
             try {
               await supabase
@@ -497,7 +503,9 @@ export function LoginForm({ initialMode = 'signin' }) {
         if (profile?.role === 'player') {
           await supabase.auth.signOut();
           setPasswordError(
-            'This account is registered as a player. Sign in through the player portal.'
+            PLAYER_PORTAL_ENABLED
+              ? 'This account is registered as a player. Sign in through the player portal.'
+              : 'Player sign-in is currently unavailable. Please use an umpire account.'
           );
           setIsLoading(false);
           return;
@@ -521,7 +529,7 @@ export function LoginForm({ initialMode = 'signin' }) {
         return;
       }
 
-      router.replace('/matches');
+      router.replace('/modes');
     } catch (err) {
       setPasswordError(formatAuthError(err));
       setIsLoading(false);

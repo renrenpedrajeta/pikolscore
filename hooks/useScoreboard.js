@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { PickleballEngine } from '../lib/engine';
 import { WebAudioSynth, getSynth } from '../lib/audio';
+import { readSavedGame, writeSavedGame } from '../lib/local-game-storage';
 import { engineToRallyState } from '../lib/hydrate';
 
 function vibrate(pattern) {
@@ -26,6 +27,10 @@ export function useScoreboard({
   engineRef: externalEngineRef = null,
 } = {}) {
   const [state, setState] = useState(null);
+  const [saveStatus, setSaveStatus] = useState('ready');
+  const [recoveryNotice, setRecoveryNotice] = useState('');
+  const [restoreError, setRestoreError] = useState(false);
+  const restoreBlocked = useRef(false);
   const localEngineRef = useRef(null);
   const engineRef = externalEngineRef || localEngineRef;
   const audioRef = useRef(null);
@@ -45,16 +50,14 @@ export function useScoreboard({
     // Stop writing to localStorage when Cloud Sync is enabled
     if (!sync?.isEnabled) {
       try {
-        localStorage.setItem(
-          storageKey,
-          JSON.stringify({
-            snapshot: engine.saveSnapshot(),
-            history: engine.history,
-            redoStack: engine.redoStack,
-          })
-        );
+        if (restoreBlocked.current) return;
+        writeSavedGame(localStorage, storageKey, {
+          snapshot: engine.saveSnapshot(), history: engine.history, redoStack: engine.redoStack,
+        });
+        setSaveStatus('saved');
       } catch {
-        // Ignore storage write error
+        setSaveStatus('error');
+        // Keep the score usable even when browser storage fails
       }
     }
   }, [storageKey, sync?.isEnabled, engineRef]);
@@ -70,19 +73,19 @@ export function useScoreboard({
     // Fallback to localStorage only when cloud sync is disabled
     if (!sync?.isEnabled) {
       try {
-        const saved = localStorage.getItem(storageKey);
+        const saved = readSavedGame(localStorage, storageKey);
         if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed && parsed.snapshot) {
-            engineRef.current.restoreSnapshot(parsed.snapshot);
-            engineRef.current.history = Array.isArray(parsed.history) ? parsed.history : [];
-            engineRef.current.redoStack = Array.isArray(parsed.redoStack) ? parsed.redoStack : [];
-          } else {
-            engineRef.current.restoreSnapshot(saved);
-          }
+          engineRef.current.restoreSnapshot(saved.snapshot);
+          engineRef.current.history = saved.history;
+          engineRef.current.redoStack = saved.redoStack;
+          if (saved.recovered) setRecoveryNotice('Recovered the previous saved score. Review it before resuming; the latest change may be missing.');
+          setSaveStatus('saved');
         }
       } catch {
-        // Ignore storage read error
+        setSaveStatus('error');
+        restoreBlocked.current = true;
+        setRestoreError(true);
+        // Keep the stored data untouched until the user explicitly starts fresh.
       }
     }
 
@@ -97,12 +100,12 @@ export function useScoreboard({
   }, [sync?.rehydrateVersion, sync?.serverSession, engineRef]);
 
   const point = useCallback((reason = null) => {
-    if (isGuest) return;
+    if (isGuest || restoreBlocked.current) return;
     const engine = engineRef.current;
     if (!engine) return;
     audioRef.current?.init();
     const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim() : null;
-    const res = engine.pointWon(elapsedSecondsRef.current, cleanReason);
+    const res = engine.rallyWon(engine.servingTeam, elapsedSecondsRef.current, cleanReason);
     if (res?.event === 'gameWon') {
       audioRef.current?.gameWon();
     } else {
@@ -128,12 +131,12 @@ export function useScoreboard({
   }, [isGuest, syncState, sync, engineRef]);
 
   const fault = useCallback((reason = null) => {
-    if (isGuest) return;
+    if (isGuest || restoreBlocked.current) return;
     const engine = engineRef.current;
     if (!engine) return;
     audioRef.current?.init();
     const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim() : null;
-    const res = engine.fault(elapsedSecondsRef.current, cleanReason);
+    const res = engine.rallyWon(1 - engine.servingTeam, elapsedSecondsRef.current, cleanReason);
     audioRef.current?.fault();
     vibrate(15);
     syncState();
@@ -155,7 +158,7 @@ export function useScoreboard({
   }, [isGuest, syncState, sync, engineRef]);
 
   const undo = useCallback(() => {
-    if (isGuest) return;
+    if (isGuest || restoreBlocked.current) return;
     const engine = engineRef.current;
     if (!engine) return;
     if (engine.undo()) {
@@ -167,7 +170,7 @@ export function useScoreboard({
   }, [isGuest, syncState, sync, engineRef]);
 
   const redo = useCallback(() => {
-    if (isGuest) return;
+    if (isGuest || restoreBlocked.current) return;
     const engine = engineRef.current;
     if (!engine) return;
     if (engine.redo()) {
@@ -178,17 +181,40 @@ export function useScoreboard({
     }
   }, [isGuest, syncState, sync, engineRef]);
 
+  const endEarly = useCallback(() => {
+    if (isGuest || restoreBlocked.current || sync?.isEnabled) return;
+    if (engineRef.current?.endEarly(elapsedSecondsRef.current)) syncState();
+  }, [isGuest, sync?.isEnabled, engineRef, syncState]);
+
   const reset = useCallback(() => {
     if (isGuest) return;
+    restoreBlocked.current = false;
+    setRestoreError(false);
+    setRecoveryNotice('');
     const engine = engineRef.current;
     if (!engine) return;
     engine.reset();
     syncState();
   }, [isGuest, syncState, engineRef]);
 
+  const setStartingTeam = useCallback((team, timerStatus) => {
+    if (isGuest || restoreBlocked.current || sync?.isEnabled) return;
+    if (engineRef.current?.setStartingTeam(team, timerStatus)) syncState();
+  }, [isGuest, sync?.isEnabled, engineRef, syncState]);
+
+  const setTargetScore = useCallback(value => {
+    if (restoreBlocked.current) return 'Restore or replace the unreadable game before changing its settings.';
+    if (isGuest || sync?.isEnabled) return 'This game’s target is managed by its court.';
+    try {
+      engineRef.current.setTargetScore(value);
+      syncState();
+      return null;
+    } catch (error) { return error.message; }
+  }, [isGuest, sync?.isEnabled, engineRef, syncState]);
+
   const setTeamName = useCallback(
     (teamIdx, name) => {
-      if (isGuest) return;
+      if (isGuest || restoreBlocked.current) return;
       const engine = engineRef.current;
       if (!engine || !name) return;
       const trimmed = name.trim();
@@ -208,7 +234,7 @@ export function useScoreboard({
 
   const setTeamPalette = useCallback(
     (teamIdx, paletteKey) => {
-      if (isGuest) return;
+      if (isGuest || restoreBlocked.current) return;
       const engine = engineRef.current;
       if (!engine || !paletteKey) return;
       engine.setTeamPalette(teamIdx, paletteKey);
@@ -251,7 +277,7 @@ export function useScoreboard({
     if (!keyboardShortcuts || isGuest) return;
 
     const onKeyDown = (e) => {
-      if (isGuest) return;
+      if (isGuest || restoreBlocked.current) return;
       if (e.key === 'Escape') {
         onEscapeRef.current?.();
         return;
@@ -284,6 +310,10 @@ export function useScoreboard({
 
   return {
     state,
+    saveStatus,
+    restoreError,
+    recoveryNotice,
+    retrySave: syncState,
     engineRef,
     servingTeam: state?.servingTeam ?? 0,
     servingTeamKey: state?.servingTeamKey ?? 'omega',
@@ -299,8 +329,11 @@ export function useScoreboard({
     undo,
     redo,
     reset,
+    endEarly,
     timeExpired,
     setTeamName,
+    setTargetScore,
+    setStartingTeam,
     setTeamPalette,
   };
 }

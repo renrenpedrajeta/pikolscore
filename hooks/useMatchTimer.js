@@ -15,6 +15,7 @@ export function formatMmSs(totalSeconds) {
 }
 
 export function useMatchTimer({
+  enabled = true,
   durationMs = MATCH_DURATION_MS,
   storageKey = 'pikolscore_timer_v2',
   onExpire,
@@ -37,6 +38,7 @@ export function useMatchTimer({
 
   const persist = useCallback(
     (currentStatus, currentRemaining, currentEndsAt) => {
+      if (!enabled) return;
       // LocalStorage persistence only when cloud sync is disabled
       if (!sync?.isEnabled) {
         try {
@@ -63,12 +65,12 @@ export function useMatchTimer({
         });
       }
     },
-    [storageKey, sync]
+    [storageKey, sync, enabled]
   );
 
   // Local mount hydration (when cloud sync is disabled)
   useEffect(() => {
-    if (sync?.isEnabled) return;
+    if (!enabled || sync?.isEnabled) return;
 
     try {
       const saved = localStorage.getItem(storageKey);
@@ -117,7 +119,7 @@ export function useMatchTimer({
     } catch {
       // Ignore localStorage read errors
     }
-  }, [storageKey, durationMs, persist, sync?.isEnabled]);
+  }, [enabled, storageKey, durationMs, persist, sync?.isEnabled]);
 
   // Cloud timer hydration (when server session is fetched or updated)
   useEffect(() => {
@@ -254,7 +256,7 @@ export function useMatchTimer({
   }, [start, pause, resume]);
 
   useEffect(() => {
-    if (status !== 'running') return;
+    if (!enabled || status !== 'running') return;
 
     const checkTime = () => {
       if (!endsAtRef.current || statusRef.current !== 'running') return;
@@ -295,7 +297,7 @@ export function useMatchTimer({
       clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [status, persist]);
+  }, [enabled, status, persist]);
 
   useEffect(() => {
     let wakeLock = null;

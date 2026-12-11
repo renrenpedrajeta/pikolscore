@@ -892,10 +892,10 @@ export default function PlayerPortal() {
           </p>
           <div className="flex flex-col gap-3">
             <Link
-              href="/matches"
+              href="/modes"
               className="h-12 flex items-center justify-center rounded-full bg-[#0F5C62] text-sm font-bold text-[#FEECD6] no-underline hover:bg-[#085953]"
             >
-              Open Umpire Court Hub
+              Choose scoring mode
             </Link>
             <button
               type="button"

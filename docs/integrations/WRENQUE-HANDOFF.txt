@@ -1,0 +1,291 @@
+WRENQUE × PIKOLSCORE — IMPLEMENTATION HANDOFF / CONTRACT v1 — invite-code revision 2026-11-30
+
+Send this entire prompt to the Wrenque AI harness. Attach wrenque-contract-kit.zip.
+
+TASK
+Implement the Wrenque side of the Organization Umpire integration against the
+PikolScore contract below. Inspect your actual repository first. Preserve existing
+venue controller security, queues, standalone operation, and tournament identities.
+PikolScore's client workflow and server bridge have now been built. Your endpoints
+are not assumed to exist yet. Do not merely add QR UI placeholders.
+
+AGREED PRODUCT POLICY
+Wrenque owns organizations, sessions, courts, players, assignments, official matches,
+accepted scoring state, results, and standings. PikolScore supplies scoring controls.
+Only the controlling Venue Admin approves/revokes court access. One controlling
+umpire per court. Court assignment lasts across matches until released/revoked.
+Organizer assigns a match; umpire reviews it and starts it. Umpire submits result;
+Wrenque PERSISTS result_pending and notifies organizer. Organizer explicitly confirms
+before official completion, standings updates, or releasing the court for its next
+match. Never automatically pick the next players or advance the queue. Organizer
+manually assigns the next match. Keep the umpire assignment active throughout.
+Controller transfer revokes assignments and requires fresh QR pairing. Session closure
+terminates assignments. Replacing an umpire must preserve the accepted match/timer.
+
+BOUNDARY
+PikolScore calls its own /api/wrenque/* bridge. That server calls your HTTPS origin.
+Do NOT use PikolScore's old /api/match/results or generic MATCH_WEBHOOK_URL flow.
+These organization matches must not be duplicated in PikolScore's match database.
+PikolScore does not need access to your Supabase tables or service-role key.
+No browser-to-Wrenque CORS integration is required for v1: calls are server-to-server.
+Use X-PikolScore-Protocol: 1 and Content-Type: application/json.
+
+REQUESTING DEVICE AUTHENTICATION — IMPLEMENT THIS EXACT CONTRACT
+PikolScore server generates a cryptographically random 32-byte base64url device
+secret before pairing. It stores it in an authenticated/encrypted HttpOnly SameSite
+cookie, max 12 hours. Browser JS never receives that secret. Every bridge request
+sends Authorization: Bearer <device-secret> to Wrenque.
+This is NOT a Supabase JWT and NOT an admin key. Before pairing it has NO scoring
+permission. Wrenque should hash the credential and establish its requesting-device
+record when a valid invitation is redeemed. Return unpaired for a syntactically
+valid but unknown credential on GET /api/pikol/connection. Do not require a separate
+OAuth/login exchange that the current client has not implemented.
+Approval upgrades the server-side authorization of that same credential to one
+assignment. Every write must revalidate current assignment/generation, venue,
+session, court, match, controller generation and lifecycle. Name is display only.
+Do not store plaintext credentials, return them in JSON, or log them. Rate-limit
+preview, redemption, reads and writes appropriately. A lost/expired device cookie
+requires re-pairing; organizer can release the previous assignment.
+
+QR PAYLOAD — JSON, NOT A URL
+Generate a real scannable QR encoding exactly this JSON shape:
+{
+  "type": "wrenque.court-invitation",
+  "version": 1,
+  "invitationToken": "<cryptographically random base64url opaque token>"
+}
+Token must use A-Z a-z 0-9 _ - and contain 32–512 characters. Use 32 random bytes
+encoded base64url. Bind venue/session/court/controller generation server-side.
+Default expiry: 5 minutes. Replacement QR invalidates the previous unused invitation.
+Preview does not consume it. Redemption is single-use, with idempotent retries for
+the SAME device and requestId. Reject other-device reuse. Show an 8-character invite code beside the QR, formatted ABCD-2345, with a Copy Code
+button as the manual-entry fallback. Do not ask users to copy or paste JSON. Do not embed
+players, credentials, URLs, database IDs as authorization, or admin secrets in QR.
+PikolScore deliberately never follows a server address supplied by a QR.
+
+MANUAL INVITE CODE — SAME INVITATION, SAME APPROVAL
+Generate codes cryptographically using alphabet ABCDEFGHJKLMNPQRSTUVWXYZ23456789.
+Exactly 8 characters; display XXXX-XXXX. Accept lowercase, spaces and hyphens,
+normalize to 8 uppercase characters before lookup. Do not accept 0, 1, I or O.
+The code and QR token identify the SAME server-side invitation. Enforce uniqueness
+among active codes across all venues (user enters no venue ID). Use collision-safe
+insertion with regeneration on collision. Store a protected lookup representation.
+Both share five-minute expiry, replacement invalidation, single-use redemption and
+same-device/requestId retry rules. Redeeming either invalidates the other for other
+requesters. Preview must not consume the invitation. Codes grant no scoring access.
+Enforce server-side rate limits for code lookup and redemption per IP/device and
+invitation; return 429 when exceeded. Do not log raw codes or expose a listing of codes.
+
+ENDPOINTS REQUIRED ON WRENQUE
+1. GET /api/pikol/connection
+   Returns full ConnectionSnapshot below; unknown credential => status unpaired.
+   Pending/rejected/revoked/released/session_closed also return snapshots (200).
+   Do not disclose match data unless approved.
+
+2. POST /api/pikol/invitations/preview
+   QR body: {"protocolVersion":1,"invitationToken":"..."}
+   Manual code body: {"protocolVersion":1,"inviteCode":"ABCD2345"}
+   Require exactly one selector; reject both or neither.
+   Response: {"protocolVersion":1,"context":Context,"expiresAt":"ISO-8601 UTC"}
+   Validates live session, current controller, invitation expiration/replacement.
+   No redemption, permission grant, or player roster disclosure here.
+
+3. POST /api/pikol/requests
+   Body: {"protocolVersion":1,"requestId":"uuid","invitationToken":"...",
+          "umpireDisplayName":"Gwen"}
+   For manual entry replace invitationToken with "inviteCode":"ABCD2345".
+   Require exactly one selector. Do not return/exchange the QR token after code preview;
+   PikolScore sends the same normalized inviteCode again when requesting access.
+   Validate name: trimmed, 1–80 characters, no control characters.
+   Bind request to hashed Authorization credential. Persist pending request and
+   notify organizer. Return ConnectionSnapshot status pending. Duplicate same
+   requestId/device/payload returns current state; reused ID with changed data fails.
+   A pending request cannot score. Approval must atomically claim the court.
+
+4. POST /api/pikol/matches/:matchId/start
+5. POST /api/pikol/matches/:matchId/actions
+6. POST /api/pikol/matches/:matchId/result
+   All use ActionEnvelope:
+   {
+     "protocolVersion":1,
+     "actionId":"uuid",
+     "assignmentId":"assignment-id",
+     "assignmentGeneration":1,
+     "matchId":"official-match-id",
+     "expectedMatchVersion":0,
+     "action":{"type":"START"}
+   }
+   /start permits START only; /result permits SUBMIT_RESULT only.
+   /actions permits RALLY_WON (team: 0 or 1), UNDO, PAUSE, RESUME.
+   RALLY_WON means rally outcome, NOT always +1 point.
+   Return full CURRENT ConnectionSnapshot after the accepted transaction.
+   SUBMIT_RESULT derives score/winner from authoritative state; client does not
+   supply a trusted final score. It transitions live -> result_pending, not completed.
+
+7. POST /api/pikol/assignment/release
+   Body: {"protocolVersion":1,"actionId":"uuid"}
+   Cancel pending request or release approved assignment. Return released snapshot.
+   Keep accepted match state intact. Release does not abandon/finalize a game.
+   Support idempotent retries. A new invitation can be redeemed using the same
+   browser credential after terminal connection states; keep its revision monotonic.
+
+All IDs in this contract are strings matching [A-Za-z0-9_-]{1,128} (UUIDs supported).
+Do not use display labels such as "Court 1" as an ID.
+
+CONNECTION SNAPSHOT
+See wrenque-examples.json for complete generated examples, including engine snapshots.
+{
+  "protocolVersion":1,
+  "connectionVersion":12,
+  "serverTime":"2026-11-29T12:00:00.000Z",
+  "status":"approved",
+  "context":{
+    "organization":{"id":"org-1","name":"Pikolholic"},
+    "session":{"id":"session-1","name":"Sunday Open Play"},
+    "court":{"id":"court-1","name":"Court 1"}
+  },
+  "assignment":{"id":"assignment-1","generation":1,"umpireName":"Gwen"},
+  "match": null,
+  "reason": null
+}
+Connection status enum: unpaired | pending | approved | rejected | revoked |
+released | session_closed.
+Pending/approved require context. Approved requires assignment.
+Only approved may disclose a match. No match assigned => match:null.
+connectionVersion is a nonnegative monotonic integer per device stream. It must
+increase for every visible change, including scoring, timer changes, result review,
+match replacement, assignment replacement and revocation. Do not reset when next
+match starts. serverTime is current UTC time on every read, even at same version.
+PikolScore polls this snapshot every 2 seconds with no-store; accepted action
+responses update its display immediately. Implement authoritative reads now.
+Wrenque can use its own secured realtime channel to update organizer screens.
+Do not require a browser Supabase subscription or SSE endpoint for this v1 client.
+
+MATCH OBJECT
+{
+  "id":"official-match-id",
+  "version":0,
+  "status":"assigned",
+  "teams":[
+    {"id":"team-a","name":"Team A","players":[
+      {"id":"eco","name":"Eco"},{"id":"kar","name":"Kar"}]},
+    {"id":"team-b","name":"Team B","players":[
+      {"id":"leslie","name":"Leslie"},{"id":"nina","name":"Nina"}]}
+  ],
+  "rules":{
+    "rulesVersion":"pikolscore.sideout.v1",
+    "scoringType":"side-out","format":"doubles",
+    "targetScore":11,"winBy":2,"initialServingTeam":0
+  },
+  "engine":"<OBJECT produced by JSON.parse(engine.saveSnapshot()), not a string>",
+  "clock":{"status":"idle","accumulatedMs":0,"startedAt":null},
+  "canUndo":false
+}
+Match statuses: assigned | live | result_pending | review_required | completed.
+Use targetScore (not targetPoints); team indexes are 0 and 1 (not A/B strings).
+Use teams as an ordered array and players as {id,name}, not arrays of names.
+Singles has one player per team; doubles has two. Preserve stable team/player IDs.
+Player info is minimal: names only, no emails/profile/private data.
+Keep existing tournament official match IDs. Assignment is not a new tournament game.
+
+SCORING RULES AND PORTABLE MODULE
+Included source files:
+- lib/engine.js: PikolScore's existing side-out engine.
+- lib/elapsed-clock.js: elapsed timer transitions.
+- lib/wrenque/protocol.js: v1 validation and action envelope.
+- lib/wrenque/scoring.js: createAssignedMatch, applyScoringAction, publicMatch.
+Use or port this module, and run the supplied tests to preserve behavior.
+The reducer is pure scoring logic, NOT an authorization/persistence implementation.
+You must place it inside Wrenque's authenticated transactional action processor.
+Persist private undo history server-side; do NOT expose the history stack in public
+snapshots. publicMatch strips it. engine.log is public rally history. Do not derive
+canUndo by recreating an engine without its stored private history.
+V1: singles/doubles, side-out, target 1–99, win by 2, one game, no score cap, elapsed
+count-up timer. Initial doubles serve is server 2. Receiving rally wins change
+service without necessarily awarding a point. Do not label rally-scoring, best-of-3,
+forfeit/walkover, countdown or capped rules as supported. Reject incompatible rules.
+Match start is authoritative, not just a local timer click. Clock uses epoch
+milliseconds for startedAt and accumulatedMs. UTC strings are used for serverTime.
+Winning rally pauses clock. Undoing winning rally restores previous state paused.
+No automatic resume. SUBMIT_RESULT requires engine.gameOver and a valid winner.
+Manual early termination/forfeits and scoring voice commands are outside this v1
+organization interface. Do not silently map them to a normal completed game.
+
+ATOMICITY AND IDEMPOTENCY — REQUIRED
+Within one transaction validate current authorization/assignment/match; check action
+ID with a canonical payload hash; for the same previously accepted action return
+current authorized snapshot without replay; reject changed payload with ACTION_ID_REUSED.
+Then check expectedMatchVersion, apply reducer and commit action receipt + match
+state + version + connectionVersion together. Authenticate BEFORE duplicate lookup.
+An action for the previous court match must never mutate the current one.
+Clients can retry an ambiguous timeout using the SAME actionId and original body.
+Duplicate START must not reset the clock. Result submission and organizer confirmation
+must each be idempotent; never double count standings, rankings or game history.
+Separate high-frequency scoring writes from venue snapshot replacement, or implement
+an equivalent transactional merge. A stale organizer save must not overwrite accepted
+scores, and a score write must not overwrite queue changes. Do not grant umpire
+credentials full organizer operational snapshot write permissions.
+
+ORGANIZER CONFIRMATION AND CORRECTION
+Provide Confirm Result and Review Result on Wrenque's submitted result notification.
+Confirmed result transitions to completed and applies official consequences atomically.
+Do not assign the next match until resolved. Keep completed match visible until a new
+match is explicitly assigned. Umpire assignment stays active.
+review_required locks the PikolScore controls. If implementing Return for Correction,
+require explicit organizer authorization, audit the old submission, reopen status live,
+retain the engine + private history, pause the clock and expose canUndo. Umpire can
+then undo/correct/resubmit. Never silently overwrite a submitted result. If your
+existing correction workflow differs, report the needed contract adjustment first.
+
+ERRORS
+Use non-2xx responses with:
+{"error":{"code":"STALE_MATCH","message":"Match changed. Refresh and retry."}}
+Suggested codes: INVALID_INVITATION (400), INVITATION_EXPIRED (410),
+INVITATION_USED (409), COURT_OCCUPIED (409), REQUEST_REJECTED (403),
+ASSIGNMENT_REVOKED (403), SESSION_CLOSED (403), WRONG_MATCH (409),
+STALE_MATCH (409), ACTION_ID_REUSED (409), MATCH_LOCKED (409),
+SCORING_LOCKED (409), UNSUPPORTED_RULES (422), SAVE_FAILED (503), RATE_LIMITED (429).
+Success responses must NOT contain an error disguised as HTTP 200.
+Return updated terminal snapshots on GET connection so the client can explain status.
+Do not include raw SQL, stack traces or credentials in messages.
+
+OFFLINE, CONTROLLER TRANSFER AND REVOCATION
+PikolScore does not score authoritatively offline. It shows the last acknowledged
+state and locks actions on loss of connectivity or unresolved writes. It retains at
+most one pending scoring action for explicit retry; it does not blindly replay an
+outbox. Reconnect rechecks current assignment and match. Revocation is enforced on
+Wrenque even if the device misses polling updates. Backend availability can permit
+an approved umpire to keep scoring while the organizer's browser is offline.
+Controller transfer and session closure must fence off old device credentials.
+Integration Off should block new invitations. For existing assignments, provide an
+explicit organizer confirmation before revoking all, and preserve live matches.
+
+TEST AND DELIVER
+First inspect real files and reconcile proposed endpoints with your persistence model.
+Implement against this contract or identify exact incompatible fields before changing it.
+Tests must include four courts, concurrent approvals, cross-venue/court access,
+QR and invite-code expiry/replacement/reuse, cross-method redemption, code collisions,
+code guessing rate limits, unknown/forged/revoked device credentials, controller
+transfer, score/action ID duplication, stale match versions, receiving rally wins,
+undo winning rally, disconnect/reconnect, failed writes, result confirmation exactly
+once, pending result blocking assignment, next match preserving umpire assignment,
+and delayed old-match actions never changing the next match.
+The included scripts/wrenque-fixture.mjs is a LOCAL TEST DOUBLE, not your backend.
+Do not deploy it or use its organizer bypass endpoints in production.
+
+RETURN TO THE PIKOLSCORE TEAM
+1. HTTPS API origin (no /api suffix) and staging environment.
+2. Confirmation of exact endpoints and fields, with any proposed differences.
+3. A fresh staging QR JSON AND its matching 8-character invite code
+   (send when ready to test; both expire together).
+4. Real examples of preview, pending, approved/no-match, assigned, live,
+   result_pending, completed, and revoked snapshots (no credentials).
+5. Confirmation of organizer approval, result confirmation and reassignment behavior.
+6. Tests executed and remaining limitations, including snapshot write conflict protection.
+7. Deployment/version identifier and any operational limits.
+
+PikolScore configuration after your backend is ready:
+WRENQUE_API_BASE_URL=https://<actual-wrenque-origin>
+WRENQUE_COOKIE_SECRET=<new 64-character random hex value generated on PikolScore server>
+PIKOLSCORE_ORIGIN=https://<actual-pikolscore-origin>
+No key or origin should be embedded in the QR. Never send a service-role key.

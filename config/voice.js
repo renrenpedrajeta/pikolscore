@@ -6,7 +6,7 @@ export const VOICE_CONFIG = {
   maxWords: 7,
   maxAlternatives: 3,
   armedWindowMs: 2500,
-  debugOverlay: true,
+  debugOverlay: false,
 };
 
 // Phase 1: High-Risk Triggers (Pause timer, strict result[0] only)

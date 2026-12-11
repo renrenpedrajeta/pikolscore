@@ -1,0 +1,43 @@
+Built-in image_gen tool. Source: public/brand/pikolscore-official.png.
+
+Use case: infographic-diagram / compositing.
+Edit the supplied official PikolScore logo artwork into a complete, polished one-page CLIENT PRODUCT INFOGRAPHIC. Preserve the supplied logo identity, spelling, colors, scoreboard mark and horizontal proportions; incorporate it into the top header, not as the whole image. This is a marketing explainer for potential pickleball clients who have never seen the app. Output one high-resolution portrait image, approximately 3:4 aspect ratio. Flat finished page artwork, not a photographed poster.
+
+Design: premium sports-tech editorial infographic. Deep navy #021024 header/footer and accents; teal #00E5B8 / #008f83; white/off-white main canvas; tiny lime accent from the official logo. Strong sans-serif typography, generous whitespace, precise aligned grid, restrained court-line decoration, crisp simple line icons. Large legible type. No small-print overload. A harmonious single page, not a collage. Main illustration is a clean front-facing tablet-shaped scoreboard (illustrative product view), with large scores and clear serving reference. Use a white UI, navy typography and teal highlights consistent with PikolScore. No browser chrome.
+
+Page hierarchy:
+TOP 18%: supplied logo on navy with a small "by DinkVision" line. Main headline and description:
+"THE GAME MOVES FAST."
+"KEEP THE SCORE CLEAR."
+"A simple pickleball scoreboard for everyday matches."
+
+MIDDLE HERO 27%: A wide tablet interface illustration centered, with a small "BASIC SCORING" badge above it. Inside the tablet show exactly:
+"TEAM A"  "TEAM B"
+large scores "6" and "4"
+under Team A "Serving · 2", under Team B "Receiving"
+score call bar: "SAY THIS: 6–4–2"
+two action buttons: "Team A won rally" and "Team B won rally"
+small pause/clock and undo icons, no fake cloud sync.
+Below illustration, one short caption: "Tap the rally winner. PikolScore handles points and serving."
+
+PROCESS 17%: heading "FROM COURTSIDE TO FIRST SERVE"
+Three numbered icon steps joined by a fine teal line:
+"01 ENTER YOUR NAME" / "No email or password."
+"02 SET UP YOUR GAME" / "Choose who serves first and your target score."
+"03 TAP. CALL. PLAY." / "Record rallies and follow the score call."
+
+FEATURES 24%: heading "BUILT FOR A CLEARER GAME"
+A disciplined 2-column x 3-row icon grid with concise labels + descriptions:
+"Automatic scoring" / "Points, serves and side outs."
+"Flexible game targets" / "Default 11 points. Win by two."
+"Undo & redo" / "Correct a call with confidence."
+"Match timer" / "Pause and resume play."
+"Saved on your device" / "Return to your game in the same browser."
+"Clear match results" / "Review the result. Start the next game."
+
+BOTTOM 14%: a distinct subdued navy/teal future-feature strip with explicit badge "COMING SOON" and heading "ORGANIZATION UMPIRE × WRENQUE".
+Description: "Connect to organizer-assigned courts, score live matches and send results for confirmation."
+Small but readable line: "Wrenque integration is pending."
+Bottom closing statement: "LESS SCOREKEEPING. MORE PICKLEBALL."
+
+Accuracy: Basic Scoring is local browser scoring; no claims of cloud backup, universal offline support, public launch, pricing, tournaments, rankings or TV casting. Wrenque integration must never appear currently available. Do not invent URL, QR code, contact details, testimonials, statistics or logos. This is infographic illustration, not a claimed literal screenshot. Include all given copy legibly without repeating or adding claims. Keep safe margins and align text with deliberate hierarchy.

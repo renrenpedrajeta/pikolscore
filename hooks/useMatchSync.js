@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { assertSessionSynced, closeCloudSession } from '@/lib/cloud-match-client';
 import { supabase } from '@/config/supabase';
 import { outbox } from '@/lib/outbox';
 import { sessionToEngine, headSessionToEngine, engineToRallyState } from '@/lib/hydrate';
@@ -9,11 +10,11 @@ const ACTIVE_SESSION_KEY = 'pikolscore_active_session_id';
 const V3_STORAGE_KEY = 'pikolscore_v3';
 const TIMER_STORAGE_KEY = 'pikolscore_timer_v2';
 
-export function useMatchSync({ engineRef, timerRef, isGuest = false }) {
-  const isEnabled = process.env.NEXT_PUBLIC_CLOUD_SYNC === 'true';
+export function useMatchSync({ engineRef, timerRef, isGuest = false, enabled = true }) {
+  const isEnabled = enabled && process.env.NEXT_PUBLIC_CLOUD_SYNC === 'true';
 
   const [sessionId, setSessionId] = useState(() => {
-    if (typeof window !== 'undefined') {
+    if (isEnabled && typeof window !== 'undefined') {
       const urlSession = new URLSearchParams(window.location.search).get('session');
       return urlSession || (isGuest ? window.localStorage.getItem(ACTIVE_SESSION_KEY) : null) || null;
     }
@@ -40,6 +41,7 @@ export function useMatchSync({ engineRef, timerRef, isGuest = false }) {
 
   // Setup outbox executor function
   useEffect(() => {
+    if (!isEnabled) return;
     outbox.setExecutor(async (item) => {
       const { op, args } = item;
       try {
@@ -76,7 +78,7 @@ export function useMatchSync({ engineRef, timerRef, isGuest = false }) {
     return () => {
       unsubStatus();
     };
-  }, []);
+  }, [isEnabled]);
 
   // Helper to refetch session + events and rehydrate engine
   const refetchAndRehydrate = useCallback(
@@ -144,6 +146,7 @@ export function useMatchSync({ engineRef, timerRef, isGuest = false }) {
 
   // Subscribe to outbox error events (conflict 40001 handling and recovery)
   useEffect(() => {
+    if (!isEnabled) return;
     const unsubError = outbox.onError(async ({ code, error, item }) => {
       console.warn(`[useMatchSync] Outbox error (${code}):`, error);
       if (code === '40001') {
@@ -186,7 +189,7 @@ export function useMatchSync({ engineRef, timerRef, isGuest = false }) {
     return () => {
       unsubError();
     };
-  }, [refetchAndRehydrate]);
+  }, [isEnabled, refetchAndRehydrate]);
 
   // Section 8: One-Time Legacy Migration from localStorage
   const performLegacyMigration = useCallback(
@@ -214,7 +217,7 @@ export function useMatchSync({ engineRef, timerRef, isGuest = false }) {
 
         const format = snapshot.format || 'doubles';
         const teamKeys = snapshot.teamKeys || ['omega', 'alpha'];
-        const teamNames = snapshot.teamNames || ['Team Omega', 'Team Alpha'];
+        const teamNames = snapshot.teamNames || ['Team A', 'Team B'];
         const teamPalettes = snapshot.teamPalettes || ['omega', 'alpha'];
         const playerNames = snapshot.playerNames || {
           team0: ['Player 1', 'Player 2'],
@@ -423,7 +426,7 @@ export function useMatchSync({ engineRef, timerRef, isGuest = false }) {
 
       const format = engine.format || 'doubles';
       const teamKeys = engine.teamKeys || ['omega', 'alpha'];
-      const teamNames = engine.teamNames || ['Team Omega', 'Team Alpha'];
+      const teamNames = engine.teamNames || ['Team A', 'Team B'];
       const teamPalettes = engine.teamPalettes || ['omega', 'alpha'];
       const prevPNames = serverSession?.player_names || lastPlayerNamesRef.current || {};
       const basePNames = engine.playerNames || {
@@ -595,9 +598,12 @@ export function useMatchSync({ engineRef, timerRef, isGuest = false }) {
   const closeSession = useCallback(
     async (status = 'completed') => {
       const closingId = sessionIdRef.current || sessionId;
-      if (!isEnabled || !closingId) return;
+      if (!isEnabled || !closingId || isGuest) throw new Error('No active cloud session to close.');
+      assertSessionSynced(outbox, closingId);
+      await closeCloudSession(supabase, closingId, status);
+      if (sessionIdRef.current !== closingId) return;
 
-      // Immediately detach sessionIdRef and purge any queued ops for the closing session
+      // Detach only after the server has acknowledged closure.
       sessionIdRef.current = null;
       setSessionId(null);
       localVersionRef.current = 0;
@@ -608,16 +614,9 @@ export function useMatchSync({ engineRef, timerRef, isGuest = false }) {
       }
       outbox.filterQueue((q) => q.args?.p_session_id !== closingId);
 
-      try {
-        await supabase.rpc('fn_close_session', {
-          p_session_id: closingId,
-          p_status: status,
-        });
-      } catch (err) {
-        console.error('[useMatchSync] closeSession failed:', err);
-      }
+
     },
-    [isEnabled, sessionId]
+    [isEnabled, sessionId, isGuest]
   );
 
   return {

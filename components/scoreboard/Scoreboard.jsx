@@ -1,20 +1,24 @@
 'use client';
 
+import { TV_PAIRING_ENABLED, PLAYER_ENTRY_PATH } from '@/config/features';
+
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Eye, AlertTriangle, X, Tv, Trophy, Undo2 } from 'lucide-react';
 import { useScoreboard } from '../../hooks/useScoreboard';
+import CleanScoring from './CleanScoring';
+import ScoringDialog from './ScoringDialog';
+import dialogStyles from './ScoringDialog.module.css';
+import { useElapsedTimer } from '../../hooks/useElapsedTimer';
+import { formatElapsed } from '../../lib/elapsed-clock';
 import { useMatchTimer } from '../../hooks/useMatchTimer';
 import { useMatchSync } from '../../hooks/useMatchSync';
 import { useVoiceScoring } from '../../hooks/useVoiceScoring';
-import Header from '../layout/Header';
-import ControlBar from './ControlBar';
-import TeamPanel from './TeamPanel';
 import MatchLog from './MatchLog';
+import { assertSessionSynced, submitMatchResult } from '@/lib/cloud-match-client';
+import { outbox } from '@/lib/outbox';
 import GameWonModal from './GameWonModal';
 import VoiceDebugOverlay from './VoiceDebugOverlay';
 import ProjectToScreenModal from './ProjectToScreenModal';
-import AmbientCourtMotif from '../ui/AmbientCourtMotif';
 import { VOICE_CONFIG } from '@/config/voice';
 import { supabase } from '@/config/supabase';
 import { PickleballEngine } from '@/lib/engine';
@@ -27,19 +31,31 @@ import { pairTvWithCourt, notifyTvCourtClosed } from '@/lib/tv-pairing';
 
 export function Scoreboard() {
   const router = useRouter();
+  const [isBasic] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'basic');
+  const [legacyTimer, setLegacyTimer] = useState(() => {
+    if (!isBasic || typeof window === 'undefined') return false;
+    try {
+      const saved = JSON.parse(localStorage.getItem('pikolscore_basic_timer_v1') || 'null');
+      return saved && saved.kind !== 'elapsed' && ['running', 'paused', 'expired'].includes(saved.status);
+    } catch { return false; }
+  });
   const [userId, setUserId] = useState(null);
   const [profile, setProfile] = useState(null);
   const [userEmail, setUserEmail] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [endError, setEndError] = useState('');
+  const [ending, setEnding] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [gameWonModalOpen, setGameWonModalOpen] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
+  const [resultSaved, setResultSaved] = useState(false);
   const [isTimeExpired, setIsTimeExpired] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [showAbandonModal, setShowAbandonModal] = useState(false);
   const [tvBannerMessage, setTvBannerMessage] = useState('');
   const [rallyToast, setRallyToast] = useState(null);
   const rallyToastTimerRef = useRef(null);
-  const abandonCancelBtnRef = useRef(null);
   const pairedTvHandledRef = useRef(false);
 
   // 1. Detect Viewer / Guest State (isGuest disables officiating controls)
@@ -60,6 +76,7 @@ export function Scoreboard() {
   const sync = useMatchSync({
     engineRef,
     isGuest,
+    enabled: !isBasic,
   });
 
   useEffect(() => {
@@ -107,14 +124,14 @@ export function Scoreboard() {
           setProfile(data);
 
           if (data.role === 'player') {
-            // Players do not access live scoreboard on their phones; route to Player Portal
-            router.replace('/player');
+            // Player accounts cannot officiate; use the enabled account entry point.
+            router.replace(PLAYER_ENTRY_PATH);
             return;
           }
         }
 
         // Signed-in Umpire visiting bare /pikolscore without ?session=<id>: run Smart Resume
-        if (!sessionParam) {
+        if (!sessionParam && !isBasic) {
           const dest = await resolveAuthenticatedDestination(supabase, user.id);
           if (isMounted) router.replace(dest);
           return;
@@ -132,7 +149,7 @@ export function Scoreboard() {
     return () => {
       isMounted = false;
     };
-  }, [router]);
+  }, [router, isBasic]);
 
   // If a signed-in umpire scans a match owned by a different umpire, switch to read-only viewer mode
   useEffect(() => {
@@ -154,6 +171,7 @@ export function Scoreboard() {
 
   // Auto-pair TV if officiating umpire scanned TV QR (?tv=<tvId>) while in active match
   useEffect(() => {
+    if (!TV_PAIRING_ENABLED) return;
     if (typeof window === 'undefined' || !isOwningUmpire || !sync?.serverSession?.id || pairedTvHandledRef.current) {
       return;
     }
@@ -212,32 +230,18 @@ export function Scoreboard() {
     };
   }, []);
 
-  // Focus Cancel button by default when Abandon dialog opens & allow Escape to close
-  useEffect(() => {
-    if (!showAbandonModal) return;
-    const focusTimer = setTimeout(() => {
-      abandonCancelBtnRef.current?.focus();
-    }, 20);
-    const handleKey = (e) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setShowAbandonModal(false);
-      }
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      clearTimeout(focusTimer);
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [showAbandonModal]);
-
   const handleTimerExpireRef = useRef(null);
   const isTransitioningMatchRef = useRef(false);
 
-  const timer = useMatchTimer({
+  const countdown = useMatchTimer({
+    enabled: !isBasic || legacyTimer,
+    storageKey: isBasic ? 'pikolscore_basic_timer_v1' : 'pikolscore_timer_v2',
     onExpire: () => handleTimerExpireRef.current?.(),
     sync,
   });
+
+  const stopwatch = useElapsedTimer({ enabled: isBasic && !legacyTimer, storageKey: 'pikolscore_basic_timer_v1' });
+  const timer = isBasic && !legacyTimer ? stopwatch : countdown;
 
   const handleCloseLog = useCallback(() => {
     setLogOpen(false);
@@ -268,13 +272,28 @@ export function Scoreboard() {
     undo,
     redo,
     timeExpired,
+    reset,
+    endEarly,
+    saveStatus,
+    restoreError,
+    recoveryNotice,
+    retrySave,
+    setTeamName,
+    setTargetScore,
+    setStartingTeam,
   } = useScoreboard({
+    keyboardShortcuts: false,
+    storageKey: isBasic ? 'pikolscore_basic_v1' : 'pikolscore_v3',
     elapsedSeconds: timer.elapsedSeconds,
     onEscape: handleEscape,
     isGuest,
     sync,
     engineRef,
   });
+
+  useEffect(() => {
+    if (isBasic && (restoreError || recoveryNotice)) timer.pause();
+  }, [isBasic, restoreError, recoveryNotice]);
 
   // Handler for when match countdown timer reaches 00:00
   handleTimerExpireRef.current = () => {
@@ -314,7 +333,7 @@ export function Scoreboard() {
     }
   }, [state?.gameOver, isGuest]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // If an authenticated umpire visits /pikolscore without a valid session, redirect to /matches
+  // If an authenticated umpire visits /pikolscore without a valid session, redirect to /modes
   useEffect(() => {
     if (
       sync?.isEnabled &&
@@ -323,7 +342,7 @@ export function Scoreboard() {
       !sync?.sessionId &&
       !isTransitioningMatchRef.current
     ) {
-      router.replace('/matches');
+      router.replace('/modes');
     }
   }, [sync?.isEnabled, isGuest, sync?.isLoadingSession, sync?.sessionId, router]);
 
@@ -350,8 +369,18 @@ export function Scoreboard() {
 
   const handleConfirmMatch = useCallback(async () => {
     if (isGuest || isConfirming || isTransitioningMatchRef.current) return;
+    if (isBasic) {
+      reset();
+      timer.reset();
+      setLegacyTimer(false);
+      setIsTimeExpired(false);
+      setGameWonModalOpen(false);
+      clearRallyToast();
+      return;
+    }
     isTransitioningMatchRef.current = true;
     setIsConfirming(true);
+    setConfirmError('');
     clearRallyToast();
 
     const closingSessionId = sync?.sessionId || null;
@@ -381,7 +410,7 @@ export function Scoreboard() {
       isDraw: Boolean(state?.isDraw),
       isTimeExpired: Boolean(isTimeExpired || timer.status === 'expired'),
       teamKeys: state?.teamKeys || ['omega', 'alpha'],
-      teamNames: state?.teamNames || ['Team Omega', 'Team Alpha'],
+      teamNames: state?.teamNames || ['Team A', 'Team B'],
       playerNames:
         sync?.serverSession?.player_names ||
         state?.playerNames ||
@@ -403,56 +432,26 @@ export function Scoreboard() {
       } = await supabase.auth.getSession();
       const token = authSession?.access_token || '';
 
-      const confirmTask = token
-        ? fetch('/api/match/results', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              sessionId: closingSessionId,
-              courtNumber: courtNum,
-              clientSnapshot,
-            }),
-          }).catch((err) => {
-            console.warn('[Scoreboard] Failed to post match results:', err);
-          })
-        : Promise.resolve();
-
-      const preCloseTasks = [confirmTask];
-
-      if (
-        sync?.isEnabled &&
-        closingSessionId &&
-        (state?.gameOver || timer.status === 'expired' || timer.remainingSeconds === 0)
-      ) {
-        preCloseTasks.push(
-          notifyTvCourtClosed({
-            courtNumber: courtNum,
-            sessionId: closingSessionId,
-            reason: 'completed',
-            pairedTvIds,
-          })
-        );
-      }
-
-      await Promise.allSettled(preCloseTasks);
-
-      if (
-        sync?.isEnabled &&
-        closingSessionId &&
-        (state?.gameOver || timer.status === 'expired' || timer.remainingSeconds === 0)
-      ) {
-        await sync.closeSession('completed');
-      }
+      if (!sync?.isEnabled || !closingSessionId) throw new Error('No active cloud match to confirm.');
+      assertSessionSynced(outbox, closingSessionId);
+      await submitMatchResult(token, { sessionId: closingSessionId, courtNumber: courtNum, clientSnapshot });
+      setResultSaved(true);
+      await sync.closeSession('completed');
+      await notifyTvCourtClosed({ courtNumber: courtNum, sessionId: closingSessionId, reason: 'completed', pairedTvIds }).catch(() => {});
       setGameWonModalOpen(false);
-      router.push('/matches');
+      router.push('/modes');
+    } catch (err) {
+      if (err.resultSaved) setResultSaved(true);
+      setConfirmError(err.message || 'Unable to save the result. Please retry.');
+      setGameWonModalOpen(true);
     } finally {
       setIsConfirming(false);
       isTransitioningMatchRef.current = false;
     }
   }, [
+    isBasic,
+    reset,
+    timer.reset,
     isGuest,
     isConfirming,
     clearRallyToast,
@@ -470,6 +469,17 @@ export function Scoreboard() {
   ]);
 
   const handleAbandon = useCallback(async () => {
+    if (ending || isGuest) return;
+    setEndError('');
+
+    if (isBasic && !isGuest) {
+      endEarly();
+      timer.pause();
+      clearRallyToast();
+      setShowAbandonModal(false);
+      setGameWonModalOpen(true);
+      return;
+    }
     if (isGuest || !sync?.sessionId) return;
     const closingSessionId = sync.sessionId;
     const courtNum =
@@ -481,32 +491,36 @@ export function Scoreboard() {
       ? sync.serverSession.player_names.pairedTvIds
       : [];
 
+    setEnding(true);
     try {
+      await sync.closeSession('abandoned');
       await notifyTvCourtClosed({
         courtNumber: courtNum,
         sessionId: closingSessionId,
         reason: 'abandoned',
         pairedTvIds,
-      });
-      await sync.closeSession('abandoned');
-      router.replace('/matches');
+      }).catch(() => {});
+      setShowAbandonModal(false);
+      router.replace('/modes');
     } catch (err) {
       console.error('Failed to abandon match:', err);
+      setEndError(err.message || 'Unable to end the game. Check your connection and try again.');
     } finally {
-      setShowAbandonModal(false);
+      setEnding(false);
     }
-  }, [isGuest, sync, router]);
+  }, [ending, isBasic, endEarly, timer.pause, clearRallyToast, isGuest, sync, router]);
 
   const handleUndoWinningPoint = useCallback(() => {
-    if (isGuest) return;
+    if (isGuest || settingsOpen || logOpen || showAbandonModal) return;
     clearRallyToast();
+    if (engineRef.current?.gameOver) timer.pause();
     undo();
     setGameWonModalOpen(false);
-  }, [isGuest, undo, clearRallyToast]);
+  }, [isGuest, settingsOpen, logOpen, showAbandonModal, undo, clearRallyToast, timer.pause]);
 
   const handlePoint = useCallback(
     (reason = null) => {
-      if (isGuest || isMatchOver) return;
+      if (restoreError || isGuest || !userId || isMatchOver || gameWonModalOpen || showAbandonModal || settingsOpen || logOpen || timer.status === 'paused') return;
       const currentServingIdx = engineRef.current?.servingTeam ?? 0;
       const currentTeamNames = engineRef.current?.teamNames || ['Team A', 'Team B'];
       const scoringTeamName = currentTeamNames[currentServingIdx] || 'Serving team';
@@ -522,21 +536,21 @@ export function Scoreboard() {
         }
       }
     },
-    [isGuest, isMatchOver, timer, point, showRallyToast]
+    [restoreError, isGuest, userId, isMatchOver, gameWonModalOpen, showAbandonModal, settingsOpen, logOpen, timer, point, showRallyToast]
   );
 
   const handleFault = useCallback(
     (reason = null) => {
-      if (isGuest || isMatchOver) return;
+      if (restoreError || isGuest || !userId || isMatchOver || gameWonModalOpen || showAbandonModal || settingsOpen || logOpen || timer.status === 'paused') return;
       const res = fault(reason);
       const currentTeamNames = engineRef.current?.teamNames || ['Team A', 'Team B'];
       if (res?.event === 'secondServer') {
-        showRallyToast('Fault · server 2 is up');
+        showRallyToast('No point awarded · server 2 is up');
       } else if (res?.event === 'sideOut') {
         const nextTeamName =
           currentTeamNames[res.servingTeam ?? engineRef.current?.servingTeam ?? 0] ||
           'Other team';
-        showRallyToast(`Side-out · ${nextTeamName} serves`);
+        showRallyToast(`SIDE OUT — ${nextTeamName} to serve · No point awarded`);
       }
 
       if (!engineRef.current?.gameOver) {
@@ -547,20 +561,21 @@ export function Scoreboard() {
         }
       }
     },
-    [isGuest, isMatchOver, timer, fault, showRallyToast]
+    [restoreError, isGuest, userId, isMatchOver, gameWonModalOpen, showAbandonModal, settingsOpen, logOpen, timer, fault, showRallyToast]
   );
 
   const handleUndo = useCallback(() => {
     if (isGuest) return;
     clearRallyToast();
     undo();
-  }, [isGuest, undo, clearRallyToast]);
+  }, [isGuest, settingsOpen, logOpen, showAbandonModal, undo, clearRallyToast, timer.pause]);
 
   const handleRedo = useCallback(() => {
-    if (isGuest || isMatchOver) return;
+    if (restoreError || isGuest || !userId || isMatchOver || gameWonModalOpen || showAbandonModal || logOpen) return;
+    setSettingsOpen(false);
     clearRallyToast();
     redo();
-  }, [isGuest, isMatchOver, redo, clearRallyToast]);
+  }, [restoreError, isGuest, userId, isMatchOver, gameWonModalOpen, showAbandonModal, logOpen, redo, clearRallyToast]);
 
   const handleToggleTimer = useCallback(() => {
     if (isGuest) return;
@@ -579,6 +594,7 @@ export function Scoreboard() {
 
   const voice = useVoiceScoring({
     game: {
+      interactionLocked: restoreError || settingsOpen || logOpen || showAbandonModal,
       isGuest,
       isTimeExpired: effectiveTimeExpired,
       timerStatus: timer.status,
@@ -595,12 +611,12 @@ export function Scoreboard() {
     onSecondServe: handleFault,
     onSideOut: handleFault,
     onUndo: handleUndoWinningPoint,
-    onPauseTimer: timer.pause,
-    onResumeTimer: timer.resume,
+    onPauseTimer: () => { if (!settingsOpen && !logOpen && !showAbandonModal && !gameWonModalOpen) timer.pause(); },
+    onResumeTimer: () => { if (!settingsOpen && !logOpen && !showAbandonModal && !gameWonModalOpen) timer.resume(); },
   });
 
   const teamKeys = state?.teamKeys || ['omega', 'alpha'];
-  const teamNames = state?.teamNames || ['Team Omega', 'Team Alpha'];
+  const teamNames = state?.teamNames || ['Team A', 'Team B'];
   const scores = state?.scores || [0, 0];
   const servingTeam = state?.servingTeam ?? 0;
   const servingTeamName = state?.servingTeamName || teamNames[servingTeam];
@@ -628,213 +644,37 @@ export function Scoreboard() {
     `${servingTeamName} serving. ${scores[servingTeam]}, ${scores[1 - servingTeam]}, ${serverNumber}.`;
 
   return (
-    <div className="ps-shell">
-      <AmbientCourtMotif variant="glow" />
-
-      {/* 1. Subtle Spectator / Player Viewer Top Banner */}
-      {isGuest && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="relative z-20 flex items-center justify-center gap-2 bg-[#07192B] border-b border-[#11263C] px-3 sm:px-4 py-1.5 sm:py-2 text-center text-[11.5px] sm:text-[13px] font-semibold text-[#B0C4D8] tracking-wide leading-snug"
-        >
-          <Eye size={15} className="text-[#00E5B8] shrink-0" aria-hidden="true" />
-          <span>
-            {profile?.role === 'player'
-              ? `Live Court Session — Connected as ${profile.full_name || userEmail || 'Player'}`
-              : 'Spectator Mode (Read-Only) — Sign out to log in as an official umpire.'}
-          </span>
-        </div>
-      )}
-
-      {/* 1b. TV Pairing Confirmation Banner */}
-      {tvBannerMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="relative z-20 flex items-center justify-between gap-3 bg-[#0B2239] border-b border-[#00E5B8]/60 px-4 py-2 text-[13px] font-bold text-[#FFFFFF]"
-        >
-          <div className="flex items-center gap-2">
-            <Tv size={15} className="text-[#00E5B8] shrink-0" aria-hidden="true" />
-            <span>{tvBannerMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setTvBannerMessage('')}
-            className="p-1 text-[#B0C4D8] hover:text-[#FFFFFF] rounded bg-transparent border-0 cursor-pointer"
-            aria-label="Dismiss TV pairing notice"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
-
-      {/* 2. Version Conflict / Sync Alert Toast */}
-      {sync?.toastMessage && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="relative z-20 flex items-center justify-between gap-3 bg-[#0B2239] border-b border-[#F4A261]/60 px-4 py-2 text-[13px] font-medium text-[#FFFFFF]"
-        >
-          <div className="flex items-center gap-2">
-            <AlertTriangle size={16} className="text-[#F4A261] shrink-0" aria-hidden="true" />
-            <span>{sync.toastMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={sync.clearToast}
-            className="p-1 text-[#B0C4D8] hover:text-[#FFFFFF] rounded bg-transparent border-0 cursor-pointer"
-            aria-label="Dismiss alert"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
-
-      {/* 3. Header remains outside the disabled/inert wrapper */}
-      <Header
-        compactMenu={true}
-        courtNumber={resolvedCourtNumber}
-        logCount={(log?.length || 0) + (sync?.legacyLog?.length || 0)}
-        onAbandonMatch={
-          isOwningUmpire && !isMatchOver ? () => setShowAbandonModal(true) : undefined
-        }
-        onOpenProjectModal={
-          isOwningUmpire && sync?.sessionId ? () => setProjectModalOpen(true) : undefined
-        }
-        onOpenLog={() => !isGuest && setLogOpen(true)}
-        profile={profile}
-        userEmail={userEmail}
-        isGuest={isGuest}
-        syncStatus={sync?.syncStatus}
-        pendingCount={sync?.pendingCount}
-        isCloudSync={sync?.isEnabled}
-        inert={gameWonModalOpen || showAbandonModal || undefined}
+    <div className="scoring-light">
+      <div inert={logOpen || gameWonModalOpen || showAbandonModal || undefined}>
+      <CleanScoring
+        voice={voice}
+        settingsOpen={settingsOpen} onSettingsChange={setSettingsOpen}
+        state={state} timer={timer} engine={engineRef.current}
+        disabled={restoreError || isGuest || !userId || sync?.isLoadingSession && sync?.isEnabled || gameWonModalOpen || showAbandonModal}
+        recoveryNotice={recoveryNotice}
+        restoreError={restoreError}
+        onRetrySave={() => { retrySave(); timer.retrySave?.(); }}
+        onResetRecovery={() => { reset(); timer.reset(); setLegacyTimer(false); }}
+        sync={sync} saveStatus={saveStatus} courtNumber={resolvedCourtNumber}
+        isBasic={isBasic} isMatchOver={isMatchOver} canUndo={canUndo && !effectiveTimeExpired} canRedo={canRedo}
+        onRally={(team, revision) => {
+          if (engineRef.current.log.length !== revision) return;
+          team === engineRef.current.servingTeam ? handlePoint() : handleFault();
+        }}
+        onUndo={() => { if (state?.gameOver) timer.pause(); handleUndoWinningPoint(); }}
+        onRedo={handleRedo} onLog={() => setLogOpen(true)}
+        onEnd={() => { setEndError(''); setShowAbandonModal(true); }}
+        onSummary={() => setGameWonModalOpen(true)}
+        onBack={isBasic ? () => { if (timer.status === 'running') timer.pause(); router.push('/modes'); } : undefined}
+        onStartingTeam={team => {
+          if (!isBasic || isGuest || !userId || isMatchOver) return;
+          setStartingTeam(team, timer.status);
+        }}
+        onTargetScore={setTargetScore}
+        onTeamName={setTeamName} message={rallyToast?.message} duration={formatElapsed(timer.elapsedSeconds)}
       />
-
-      {/* 4. Main scoreboard & game controls put behind glass for guests */}
-      <div
-        inert={isGuest || undefined}
-        className={`flex-1 flex flex-col min-h-0 ${isGuest ? 'pointer-events-none select-none' : ''}`}
-      >
-        <main
-          className="ps-main"
-          inert={gameWonModalOpen || showAbandonModal || undefined}
-        >
-          <div className="ps-stage">
-            {/* R11: Match-end inline row with final score, View summary, and New match */}
-            {isMatchOver && (
-              <div
-                role="region"
-                aria-label="Match complete actions"
-                className="flex flex-none flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#24425E] dv-top-accent bg-[#0B2239] px-5 py-3 shadow-lg"
-              >
-                <div className="flex items-center gap-2.5 text-[15px] font-bold text-[#FFFFFF]">
-                  <Trophy size={20} className="shrink-0 text-[#00E5B8]" aria-hidden="true" />
-                  <span>
-                    {winnerIdx === null
-                      ? `Match tied · Final score ${scores[0]}–${scores[1]}`
-                      : `${teamNames[winnerIdx]} wins · Final score ${scores[winnerIdx]}–${
-                          scores[1 - winnerIdx]
-                        }`}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={isGuest || isConfirming}
-                    onClick={() => !isGuest && setGameWonModalOpen(true)}
-                    className="inline-flex h-[40px] items-center justify-center rounded-[10px] border border-[#24425E] bg-[#07192B] px-4 text-[13px] font-semibold text-[#FFFFFF] hover:border-[#00E5B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5B8] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    View summary
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isGuest || isConfirming}
-                    onClick={handleConfirmMatch}
-                    className="inline-flex h-[40px] items-center justify-center rounded-[10px] bg-[#00E5B8] px-4 text-[13px] font-bold text-[#031B28] hover:bg-[#05DFB4] border-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5B8] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    {isConfirming ? 'Confirming...' : 'Confirm'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="ps-court-grid ps-teams">
-              <ControlBar
-                canUndo={!isGuest && canUndo}
-                canRedo={!isGuest && canRedo}
-                onUndo={handleUndo}
-                onRedo={handleRedo}
-                formattedTime={timer.formattedTime}
-                timerLabel={timer.label}
-                timerStatus={timer.status}
-                onToggleTimer={handleToggleTimer}
-                isGuest={isGuest}
-              />
-
-              <TeamPanel
-                teamIndex={0}
-                teamKey={teamKeys[0]}
-                teamName={teamNames[0]}
-                score={scores[0]}
-                isServing={servingTeam === 0}
-                serverNumber={serverNumber}
-                players={state?.playerNames?.team0}
-                format={state?.format || 'doubles'}
-                isMatchOver={isMatchOver}
-                isWinner={winnerIdx === 0}
-                isLoser={winnerIdx === 1}
-                onPoint={handlePoint}
-                onFault={handleFault}
-              />
-              <TeamPanel
-                teamIndex={1}
-                teamKey={teamKeys[1]}
-                teamName={teamNames[1]}
-                score={scores[1]}
-                isServing={servingTeam === 1}
-                serverNumber={serverNumber}
-                players={state?.playerNames?.team1}
-                format={state?.format || 'doubles'}
-                isMatchOver={isMatchOver}
-                isWinner={winnerIdx === 1}
-                isLoser={winnerIdx === 0}
-                onPoint={handlePoint}
-                onFault={handleFault}
-              />
-            </div>
-          </div>
-
-          <div className="ps-sr" aria-live="polite">
-            {liveAnnouncement}
-          </div>
-        </main>
-
-        {/* R10: Bottom-centre rally feedback toast (4 seconds) with inline Undo */}
-        {rallyToast && !isGuest && (
-          <div
-            key={rallyToast.id}
-            role="status"
-            aria-live="polite"
-            className="fixed bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[#00E5B8] bg-[#0B2239] pl-4 pr-2 py-1.5 text-[14px] font-bold text-[#FFFFFF] shadow-2xl"
-          >
-            <span className="h-2 w-2 rounded-full bg-[#00E5B8] shrink-0" aria-hidden="true" />
-            <span>{rallyToast.message}</span>
-            {canUndo && (
-              <button
-                type="button"
-                onClick={handleUndo}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#00E5B8] px-3 py-1 text-[12.5px] font-bold text-[#031B28] hover:bg-[#05DFB4] border-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5B8] cursor-pointer"
-              >
-                <Undo2 size={13} aria-hidden="true" />
-                <span>Undo</span>
-              </button>
-            )}
-          </div>
-        )}
-
+      </div>
+      <div>
         <MatchLog
           open={logOpen}
           entries={log}
@@ -857,11 +697,16 @@ export function Scoreboard() {
 
         <GameWonModal
           open={gameWonModalOpen}
+          endedEarly={state?.endedEarly}
+          confirmLabel={isBasic ? 'Start new game' : undefined}
+          onBack={isBasic ? () => router.push('/modes') : undefined}
           winnerName={state?.winnerName}
           scores={scores}
           teamNames={teamNames}
           courtNumber={resolvedCourtNumber}
-          canUndo={canUndo && !isTimeExpired}
+          detail={`Duration ${formatElapsed(timer.elapsedSeconds)}`}
+          canUndo={canUndo && !isTimeExpired && !resultSaved && sync?.serverSession?.status !== 'completed'}
+          errorMessage={confirmError}
           isConfirming={isConfirming}
           isDraw={Boolean(state?.isDraw)}
           isTimeExpired={isTimeExpired || timer.status === 'expired'}
@@ -872,7 +717,7 @@ export function Scoreboard() {
       </div>
 
       {/* 5b. Project to Screen Modal (Available during active match) */}
-      {isOwningUmpire && sync?.serverSession && (
+      {TV_PAIRING_ENABLED && isOwningUmpire && sync?.serverSession && (
         <ProjectToScreenModal
           isOpen={projectModalOpen}
           onClose={() => setProjectModalOpen(false)}
@@ -887,45 +732,15 @@ export function Scoreboard() {
         />
       )}
 
-      {/* 6. Abandon Match Confirmation Dialog */}
-      {showAbandonModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3.5 bg-[#021024]/75 backdrop-blur-[12px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="abandon-modal-title"
-        >
-          <div className="w-full max-w-[440px] bg-[#0B2239] rounded-[20px] p-6 border border-[#24425E] dv-top-accent-error shadow-2xl text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[12px] bg-[#F47067]/15 border border-[#F47067]/40 text-[#F47067] mb-4">
-              <AlertTriangle size={24} aria-hidden="true" />
-            </div>
-            <span className="dv-overline block text-[#F47067] mb-1.5">MATCH TERMINATION</span>
-            <h3 id="abandon-modal-title" className="dv-display text-[30px] leading-[1.08] text-[#FFFFFF] mb-3">
-              ABANDON THIS MATCH?
-            </h3>
-            <p className="text-[15px] text-[#B0C4D8] mb-6 leading-relaxed">
-              Abandoning this match will end the match, remove all players from the court, and free the court for a new match. This action cannot be undone.
-            </p>
-            <div className="flex gap-3">
-              <button
-                ref={abandonCancelBtnRef}
-                type="button"
-                onClick={() => setShowAbandonModal(false)}
-                className="flex-1 h-[54px] rounded-[12px] border border-[#24425E] bg-[#07192B] text-[#FFFFFF] font-bold text-[16px] hover:border-[#00E5B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5B8] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleAbandon}
-                className="flex-1 h-[54px] rounded-[12px] bg-[#F47067] text-[#031B28] font-bold text-[16px] hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F47067] cursor-pointer border-0"
-              >
-                Abandon match
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ScoringDialog open={showAbandonModal} onDismiss={() => setShowAbandonModal(false)} busy={ending}
+        title="End this game early?" titleId="end-game-title"
+        description="This ends the game without declaring a winner."
+        footer={<><button data-initial-focus="true" disabled={ending} className={dialogStyles.cancel} onClick={() => setShowAbandonModal(false)}>Keep scoring</button><button disabled={ending} className={dialogStyles.danger} onClick={handleAbandon}>{ending ? 'Ending…' : 'End game'}</button></>}>
+        <div className={dialogStyles.summary}><p><strong>{teamNames[0]}</strong> {scores[0]} — {scores[1]} <strong>{teamNames[1]}</strong></p><p>Elapsed time: {formatElapsed(timer.elapsedSeconds)}</p></div>
+        <p className={dialogStyles.help}>{isBasic ? 'Your score and elapsed time will be kept for review. No winner will be declared. You can undo the early ending from the result screen.' : 'Players will be removed and this court released for a new match. This cannot be undone.'}</p>
+        {endError && <p role="alert" className={dialogStyles.error}>{endError}</p>}
+      </ScoringDialog>
+
     </div>
   );
 }

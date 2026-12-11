@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-09",
+  "scope": "Standalone Basic Scoring; Wrenque backend integration excluded",
+  "automated": {"passed": 63, "failed": 0, "command": "npm test"},
+  "production_build": "passed",
+  "production_http_smoke": {"port": 3001, "routes_200": ["/", "/umpire", "/modes", "/pikolscore?mode=basic", "/organization"], "retired_hub": "/matches?court=1 redirects to /modes", "all_referenced_initial_scoring_js_and_css": "HTTP 200", "server_error_log": "empty"},
+  "browser_passed": [
+    "Name-only Release QA entry and Basic Scoring navigation",
+    "Team B selection, opening point and side out",
+    "Paused undo and settings Redo preserve the paused clock",
+    "Early-ending confirmation, result with no winner, refresh restoration and undo",
+    "Target below highest score rejected",
+    "Target 2: game continues at 2-1 and ends at 3-1",
+    "Winning rally undo and redo",
+    "New game resets score/timer/history, defaults starting team to A and retains target",
+    "Team name and target restored after refresh",
+    "Phone portrait 390x844, landscape 844x390, tablet 768x1024 layouts inspected",
+    "Settings open at top and scroll within the modal",
+    "Match history opens and Escape dismisses",
+    "Old /matches?court=1 link reaches scoring modes",
+    "Organization screen retains setup-required state"
+  ],
+  "fixed": ["Retired Court Hub remained reachable", "Redo button was blocked by its own settings dialog", "Early ending discarded the score immediately", "No validated backup recovery for damaged local saves", "Voice feedback was not rendered on the clean scoreboard", "Settings retained an old scroll position", "Phone header consumed excessive vertical space"],
+  "limitations": [
+    "Physical microphone, spoken recognition and court-noise accuracy not tested; parser and controls covered separately",
+    "Real-device iOS/Android and network-loss/reconnection checks remain release gates",
+    "Storage corruption and quota failures tested via injected persistence-layer tests, not by damaging user browser data",
+    "Public deployment not performed; hosting/domain selection required",
+    "No offline reload/PWA guarantee or multi-match archive",
+    "Old compile-time encoding error was corrected before successful browser flow and final build"
+  ],
+  "user_state": "QA used 127.0.0.1 and a Release QA identity; normal localhost game was not reset",
+  "development_server": "http://localhost:3000 remains running"
+}

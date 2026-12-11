@@ -1,3 +1,4 @@
+import { confirmMatchResult } from '@/lib/confirm-match-result';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -201,129 +202,14 @@ export async function POST(request) {
       );
     }
 
-    const user = auth.user;
     const body = await request.json();
-    const { sessionId, courtNumber, clientSnapshot } = body || {};
-
-    let session = null;
-    let events = [];
-
-    if (supabaseAdmin && sessionId) {
-      const { data: foundSession } = await supabaseAdmin
-        .from('match_sessions')
-        .select('*')
-        .eq('id', sessionId)
-        .maybeSingle();
-
-      session = foundSession || null;
-
-      if (session) {
-        const assignedUmpireId = getAssignedUmpireId(session);
-        if (
-          assignedUmpireId &&
-          assignedUmpireId !== user.id &&
-          session.umpire_id !== user.id
-        ) {
-          return NextResponse.json(
-            { error: 'Only the officiating umpire can confirm this match' },
-            { status: 403 }
-          );
-        }
-
-        const { data: dbEvents } = await supabaseAdmin
-          .from('match_events')
-          .select('*')
-          .eq('session_id', sessionId)
-          .eq('status', 'active')
-          .order('sequence', { ascending: true });
-
-        events = dbEvents || [];
-      }
-    }
-
-    const nowIso = new Date().toISOString();
-    const resultPayload = buildMatchResultPayload({
-      session,
-      events,
-      clientSnapshot: {
-        ...(clientSnapshot || {}),
-        sessionId: sessionId || clientSnapshot?.sessionId || null,
-        courtNumber:
-          courtNumber ||
-          getCourtNumber(session) ||
-          clientSnapshot?.courtNumber ||
-          null,
-        umpireId:
-          getAssignedUmpireId(session) ||
-          clientSnapshot?.umpireId ||
-          user.id,
-      },
-      confirmedAt: nowIso,
-    });
-
-    // Dispatch outbound webhook to external app (if MATCH_WEBHOOK_URL is configured)
-    const webhookStatus = await dispatchMatchWebhook(resultPayload);
-
-    // Persist confirmed result & close match session in Supabase
-    if (supabaseAdmin && session) {
-      const resolvedCourtNumber =
-        getCourtNumber(session) || Number(courtNumber) || 1;
-      const updatedPNames = {
-        ...(session.player_names || {}),
-        courtNumber: resolvedCourtNumber,
-        tvClosedReason: 'completed',
-        tvClosedAt: nowIso,
-        pairedTvIds: [],
-        confirmedAt: nowIso,
-        webhookDelivery: webhookStatus,
-        confirmedResult: resultPayload,
-      };
-
-      // Step 1: Emit update while still in_progress so anon TV clients receive realtime close notice
-      if (session.status === 'in_progress') {
-        await supabaseAdmin
-          .from('match_sessions')
-          .update({
-            player_names: updatedPNames,
-            version: (session.version || 0) + 1,
-            updated_at: nowIso,
-          })
-          .eq('id', session.id);
-      }
-
-      // Step 2: Mark session as completed with final scores and winner
-      await supabaseAdmin
-        .from('match_sessions')
-        .update({
-          status: 'completed',
-          score_team0: resultPayload.finalScore.team0,
-          score_team1: resultPayload.finalScore.team1,
-          winner_team:
-            resultPayload.winner !== null
-              ? resultPayload.winner.teamIndex
-              : null,
-          player_names: updatedPNames,
-          completed_at: session.completed_at || nowIso,
-          timer_status:
-            session.timer_status === 'running'
-              ? 'paused'
-              : session.timer_status,
-          version: (session.version || 0) + 2,
-          updated_at: nowIso,
-        })
-        .eq('id', session.id);
-    }
-
-    return NextResponse.json({
-      success: true,
-      result: resultPayload,
-      webhook: webhookStatus,
-    });
+    const result = await confirmMatchResult({ sessionId: body?.sessionId, clientSnapshot: body?.clientSnapshot, client: supabaseAdmin, userId: auth.user.id });
+    return NextResponse.json(result);
   } catch (err) {
     console.error('[API POST /api/match/results] Error:', err);
     return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
+      { error: err.status ? err.message : 'Unable to confirm the result. Please retry.' },
+      { status: err.status || 500 }
     );
   }
 }

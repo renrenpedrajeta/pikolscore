@@ -1,3 +1,4 @@
+import { TV_PAIRING_ENABLED } from '@/config/features';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
@@ -155,6 +156,9 @@ export async function POST(request) {
 
     const body = await request.json();
     const { action, sessionId, courtNumber } = body;
+    if (action === 'pair_tv' && !TV_PAIRING_ENABLED) {
+      return NextResponse.json({ error: 'Built-in TV pairing is no longer available' }, { status: 410 });
+    }
 
     const { session, error: sessErr } = await getOrCreateSession({
       sessionId,

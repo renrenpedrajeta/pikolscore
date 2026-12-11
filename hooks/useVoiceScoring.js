@@ -533,14 +533,14 @@ export function useVoiceScoring({
 
     rec.onerror = (event) => {
       const err = event?.error;
-      if (err === 'not-allowed' || err === 'service-not-allowed') {
+      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(err)) {
         fatalErrorRef.current = true;
         desiredActiveRef.current = false;
         setActive(false);
         stopRecognition();
         releaseWakeLock();
         getSynth()?.reject();
-        showPill('Mic blocked');
+        showPill(err === 'network' ? 'Voice connection lost. Use touch controls or restart voice scoring.' : err === 'audio-capture' ? 'No microphone available. Check your device and try again.' : 'Microphone blocked. Allow access in browser settings, then restart voice scoring.', { sticky: true });
       }
     };
 

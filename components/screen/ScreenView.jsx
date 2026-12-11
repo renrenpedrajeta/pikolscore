@@ -1,5 +1,7 @@
 'use client';
 
+import { TV_PAIRING_ENABLED } from '@/config/features';
+
 import {
   useState,
   useEffect,
@@ -813,6 +815,9 @@ export default function ScreenView() {
   // VIEW 1: UNPAIRED TV — DISPLAY UMPIRE PAIRING QR CODE
   // ===========================================================================
   if (!pairedCourt) {
+    if (!TV_PAIRING_ENABLED) {
+      return <div className="min-h-screen bg-[#021024] text-[#B0C4D8] flex items-center justify-center p-6">No court selected for this display.</div>;
+    }
     return (
       <div className="relative min-h-screen overflow-hidden bg-[#021024] text-[#FFFFFF] flex flex-col justify-between font-sans">
         <AmbientCourtMotif variant="full" opacity={0.55} />
@@ -916,7 +921,7 @@ export default function ScreenView() {
                     Pre-Match Lobby
                   </div>
                   <div className="text-xs text-[#6C87A3] mt-0.5 leading-snug">
-                    Shows player slots &amp; court join QR.
+                    Shows the players and teams added by the umpire.
                   </div>
                 </div>
 

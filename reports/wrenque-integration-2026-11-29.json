@@ -1,0 +1,42 @@
+{
+  "scope": "PikolScore Organization Umpire integration v1; Wrenque backend not connected",
+  "automated_tests": {
+    "passed": 53,
+    "failed": 0,
+    "wrenque_contract_tests": 13
+  },
+  "build": "Production Next.js build passed; pre-existing workspace lockfile warning remains",
+  "browser_verified": [
+    "Existing name session reused",
+    "Invitation paste and court preview",
+    "Pending organizer approval with scoring unavailable",
+    "Assigned teams/rules and accepted match start",
+    "Receiving rally side-out without point and undo",
+    "11-point result with paused timer",
+    "Submit-result modal and awaiting-organizer-confirmation lock",
+    "Organizer confirmation followed by explicit next assignment",
+    "Next match starts at 0\u20130 with same umpire assignment",
+    "Revocation returns to connection screen",
+    "Narrow viewport settings dialog and scrollable match history",
+    "Backend unavailable displays reconnecting and last acknowledged score",
+    "Polling no longer blocks Submit Result; final build game replay passed",
+    "No JavaScript console errors in successful final simulator flow"
+  ],
+  "tests_not_performed": [
+    "Real Wrenque deployment and authorization/persistence tests",
+    "Four real courts or multiple physical devices",
+    "Physical camera permission and phone-camera scan",
+    "Real tournament standings and organizer snapshot conflict tests"
+  ],
+  "qr_validation": "Generated QR decoded with the same jsQR decoder and strict invitation parser",
+  "live_data": "No production match or database schema mutations; simulator data existed only in memory",
+  "contract": "docs/integrations/WRENQUE-HANDOFF.txt",
+  "handoff_archive": "docs/integrations/wrenque-contract-kit.zip",
+  "runtime": "Local simulator stopped; app restored without Wrenque test environment overrides",
+  "implementation_limits": [
+    "V1 uses two-second status polling; accepted scoring responses apply immediately",
+    "V1 supports single-game side-out singles/doubles, target 1\u201399, win by 2, elapsed timer",
+    "Organization mode has no authoritative offline scoring, rally scoring, score cap, best-of series, early forfeit, or voice controls",
+    "Organizer owns result review/correction/reopening; client remains locked on review_required"
+  ]
+}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { formatMmSs } from '../../hooks/useMatchTimer';
 import {
   read as readVoiceAudit,
@@ -13,7 +13,7 @@ export function MatchLog({
   entries = [],
   legacyEntries = [],
   format = 'doubles',
-  teamNames = ['Team Omega', 'Team Alpha'],
+  teamNames = ['Team A', 'Team B'],
   playerNames = null,
   onClose,
   voiceMicMode = 'open_mic',
@@ -24,6 +24,24 @@ export function MatchLog({
   ...rest
 }) {
   const [voiceEntries, setVoiceEntries] = useState([]);
+  const panelRef = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement;
+    const panel = panelRef.current;
+    panel?.querySelector('button')?.focus();
+    function keydown(event) {
+      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+      if (event.key !== 'Tab' || !panel) return;
+      const controls = [...panel.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]')];
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }
+    panel?.addEventListener('keydown', keydown);
+    return () => { panel?.removeEventListener('keydown', keydown); if (previous?.isConnected) previous.focus(); };
+  }, [open, onClose]);
+
 
   const refreshVoiceAudit = useCallback(() => {
     setVoiceEntries(readVoiceAudit());
@@ -56,7 +74,7 @@ export function MatchLog({
   return (
     <>
       <div className="ps-scrim" onClick={onClose} aria-hidden="true" />
-      <aside className="ps-log-aside" aria-label="Match log" {...rest}>
+      <aside ref={panelRef} role="dialog" aria-modal="true" className="ps-log-aside" aria-label="Match log" {...rest}>
         <div className="ps-log-header">
           <div className="flex flex-col">
             <span className="dv-overline leading-none mb-1">RALLY AUDIT</span>

@@ -1,0 +1,328 @@
+{
+  "qr": {
+    "type": "wrenque.court-invitation",
+    "version": 1,
+    "invitationToken": "local_fixture_invitation_0123456789abcdef"
+  },
+  "preview": {
+    "protocolVersion": 1,
+    "context": {
+      "organization": {
+        "id": "org-test",
+        "name": "Wrenque Test Club"
+      },
+      "session": {
+        "id": "session-test",
+        "name": "Integration rehearsal"
+      },
+      "court": {
+        "id": "court-1",
+        "name": "Court 1"
+      }
+    },
+    "expiresAt": "2026-11-29T14:41:45.944Z"
+  },
+  "pending": {
+    "protocolVersion": 1,
+    "connectionVersion": 1,
+    "status": "pending",
+    "serverTime": "2026-11-29T14:36:45.943Z",
+    "context": {
+      "organization": {
+        "id": "org-test",
+        "name": "Wrenque Test Club"
+      },
+      "session": {
+        "id": "session-test",
+        "name": "Integration rehearsal"
+      },
+      "court": {
+        "id": "court-1",
+        "name": "Court 1"
+      }
+    },
+    "match": null
+  },
+  "connected": {
+    "protocolVersion": 1,
+    "connectionVersion": 1,
+    "status": "approved",
+    "serverTime": "2026-11-29T14:36:45.943Z",
+    "context": {
+      "organization": {
+        "id": "org-test",
+        "name": "Wrenque Test Club"
+      },
+      "session": {
+        "id": "session-test",
+        "name": "Integration rehearsal"
+      },
+      "court": {
+        "id": "court-1",
+        "name": "Court 1"
+      }
+    },
+    "assignment": {
+      "id": "assignment-example",
+      "generation": 1,
+      "umpireName": "Gwen"
+    },
+    "match": null
+  },
+  "assigned": {
+    "protocolVersion": 1,
+    "connectionVersion": 2,
+    "status": "approved",
+    "serverTime": "2026-11-29T14:36:45.943Z",
+    "context": {
+      "organization": {
+        "id": "org-test",
+        "name": "Wrenque Test Club"
+      },
+      "session": {
+        "id": "session-test",
+        "name": "Integration rehearsal"
+      },
+      "court": {
+        "id": "court-1",
+        "name": "Court 1"
+      }
+    },
+    "assignment": {
+      "id": "assignment-example",
+      "generation": 1,
+      "umpireName": "Gwen"
+    },
+    "match": {
+      "id": "match-example",
+      "version": 0,
+      "status": "assigned",
+      "teams": [
+        {
+          "id": "team-a",
+          "name": "Team A",
+          "players": [
+            {
+              "id": "eco",
+              "name": "Eco"
+            },
+            {
+              "id": "kar",
+              "name": "Kar"
+            }
+          ]
+        },
+        {
+          "id": "team-b",
+          "name": "Team B",
+          "players": [
+            {
+              "id": "leslie",
+              "name": "Leslie"
+            },
+            {
+              "id": "nina",
+              "name": "Nina"
+            }
+          ]
+        }
+      ],
+      "rules": {
+        "rulesVersion": "pikolscore.sideout.v1",
+        "scoringType": "side-out",
+        "format": "doubles",
+        "targetScore": 11,
+        "winBy": 2,
+        "initialServingTeam": 0
+      },
+      "engine": {
+        "format": "doubles",
+        "targetScore": 11,
+        "winBy": 2,
+        "scores": [
+          0,
+          0
+        ],
+        "servingTeam": 0,
+        "serverNumber": 2,
+        "courtPositions": [
+          {
+            "left": "Kar",
+            "right": "Eco"
+          },
+          {
+            "left": "Nina",
+            "right": "Leslie"
+          }
+        ],
+        "serverCourt": "right",
+        "gameOver": false,
+        "winner": null,
+        "teamPalettes": [
+          "omega",
+          "alpha"
+        ],
+        "teamNames": [
+          "Team A",
+          "Team B"
+        ],
+        "teamKeys": [
+          "omega",
+          "alpha"
+        ],
+        "playerNames": {
+          "team0": [
+            "Eco",
+            "Kar"
+          ],
+          "team1": [
+            "Leslie",
+            "Nina"
+          ]
+        },
+        "log": []
+      },
+      "clock": {
+        "status": "idle",
+        "accumulatedMs": 0,
+        "startedAt": null
+      },
+      "canUndo": false
+    }
+  },
+  "live": {
+    "protocolVersion": 1,
+    "connectionVersion": 3,
+    "status": "approved",
+    "serverTime": "2026-11-29T14:36:45.943Z",
+    "context": {
+      "organization": {
+        "id": "org-test",
+        "name": "Wrenque Test Club"
+      },
+      "session": {
+        "id": "session-test",
+        "name": "Integration rehearsal"
+      },
+      "court": {
+        "id": "court-1",
+        "name": "Court 1"
+      }
+    },
+    "assignment": {
+      "id": "assignment-example",
+      "generation": 1,
+      "umpireName": "Gwen"
+    },
+    "match": {
+      "id": "match-example",
+      "version": 1,
+      "status": "live",
+      "teams": [
+        {
+          "id": "team-a",
+          "name": "Team A",
+          "players": [
+            {
+              "id": "eco",
+              "name": "Eco"
+            },
+            {
+              "id": "kar",
+              "name": "Kar"
+            }
+          ]
+        },
+        {
+          "id": "team-b",
+          "name": "Team B",
+          "players": [
+            {
+              "id": "leslie",
+              "name": "Leslie"
+            },
+            {
+              "id": "nina",
+              "name": "Nina"
+            }
+          ]
+        }
+      ],
+      "rules": {
+        "rulesVersion": "pikolscore.sideout.v1",
+        "scoringType": "side-out",
+        "format": "doubles",
+        "targetScore": 11,
+        "winBy": 2,
+        "initialServingTeam": 0
+      },
+      "engine": {
+        "format": "doubles",
+        "targetScore": 11,
+        "winBy": 2,
+        "scores": [
+          0,
+          0
+        ],
+        "servingTeam": 0,
+        "serverNumber": 2,
+        "courtPositions": [
+          {
+            "left": "Kar",
+            "right": "Eco"
+          },
+          {
+            "left": "Nina",
+            "right": "Leslie"
+          }
+        ],
+        "serverCourt": "right",
+        "gameOver": false,
+        "winner": null,
+        "teamPalettes": [
+          "omega",
+          "alpha"
+        ],
+        "teamNames": [
+          "Team A",
+          "Team B"
+        ],
+        "teamKeys": [
+          "omega",
+          "alpha"
+        ],
+        "playerNames": {
+          "team0": [
+            "Eco",
+            "Kar"
+          ],
+          "team1": [
+            "Leslie",
+            "Nina"
+          ]
+        },
+        "log": []
+      },
+      "clock": {
+        "status": "running",
+        "accumulatedMs": 0,
+        "startedAt": 1795963005944
+      },
+      "canUndo": false
+    }
+  },
+  "manualInvite": {
+    "displayCode": "ABCD-2345",
+    "previewRequest": {
+      "protocolVersion": 1,
+      "inviteCode": "ABCD2345"
+    },
+    "accessRequest": {
+      "protocolVersion": 1,
+      "requestId": "example-code-request",
+      "inviteCode": "ABCD2345",
+      "umpireDisplayName": "Gwen"
+    },
+    "note": "Synthetic example, not a live code. Maps to the same invitation as the QR example."
+  }
+}

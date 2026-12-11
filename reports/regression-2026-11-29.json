@@ -1,0 +1,120 @@
+{
+  "date": "2026-11-29",
+  "scope": "Local PikolScore regression; no production database mutations",
+  "fixed": [
+    {
+      "id": "UI-01",
+      "severity": "critical",
+      "issue": "End game conditionally rendered an unimported AlertTriangle and crashed the page.",
+      "resolution": "Replaced with a shared accessible confirmation dialog; added a JSX binding regression check."
+    },
+    {
+      "id": "UI-02",
+      "severity": "medium",
+      "issue": "Scoring settings expanded inline and displaced the scoreboard.",
+      "resolution": "Grouped settings into a native modal with persistent header/footer, scrollable content, Escape and focus restoration."
+    },
+    {
+      "id": "STATE-01",
+      "severity": "medium",
+      "issue": "Undo/Redo reverted team names changed through settings.",
+      "resolution": "Apply team names to historical snapshots while retaining rally history."
+    },
+    {
+      "id": "UI-03",
+      "severity": "medium",
+      "issue": "Match history left the background keyboard-accessible.",
+      "resolution": "Background is inert while history is open, with trapped focus and Escape dismissal."
+    },
+    {
+      "id": "ROUTE-01",
+      "severity": "medium",
+      "issue": "The legacy /role route exposed retired Player and TV pairing choices.",
+      "resolution": "Redirect to current entry flow, preserving deep-link parameters and retaining legacy code separately."
+    },
+    {
+      "id": "VOICE-01",
+      "severity": "medium",
+      "issue": "Paused or dialog-blocked voice commands could be audited as accepted.",
+      "resolution": "Added parser guards and regression tests; preserved explicit resume and allowed undo behavior."
+    },
+    {
+      "id": "UI-04",
+      "severity": "medium",
+      "issue": "Voice settings link opened only the history panel.",
+      "resolution": "Expose existing microphone mode, readback and voice toggle controls in settings."
+    },
+    {
+      "id": "STORAGE-01",
+      "severity": "medium",
+      "issue": "Local scoreboard restoration errors were silently ignored.",
+      "resolution": "Surface save error status rather than displaying an apparently normal restoration."
+    },
+    {
+      "id": "CLOUD-01",
+      "severity": "high",
+      "file": "components/scoreboard/Scoreboard.jsx",
+      "issue": "Cloud result confirmation does not check HTTP success and uses Promise.allSettled, then may close/navigate despite a failed result submission.",
+      "evidence": "Fault-injection regression tests; no live cloud match mutations.",
+      "resolution": "Require successful HTTP/JSON confirmation; preserve result dialog with retry and distinguish saved results awaiting external delivery."
+    },
+    {
+      "id": "CLOUD-02",
+      "severity": "high",
+      "file": "hooks/useMatchSync.js",
+      "issue": "closeSession drops queued operations before confirming the RPC and does not inspect the returned Supabase error.",
+      "evidence": "Fault-injection regression tests; no live cloud match mutations.",
+      "resolution": "Block closure while changes are queued; require an acknowledged terminal RPC result before detaching local state; propagate errors."
+    },
+    {
+      "id": "CLOUD-03",
+      "severity": "high",
+      "file": "app/api/match/results/route.js",
+      "issue": "Result persistence awaits Supabase update calls without checking their returned errors, so the API can report success after a database write failure.",
+      "evidence": "Fault-injection regression tests; no live cloud match mutations.",
+      "resolution": "Check reads and writes, atomically persist final state with version/status conflict checks before delivery, reuse saved results, and claim webhook delivery with recoverable lease and stable idempotency key."
+    }
+  ],
+  "open_findings": [],
+  "validation": {
+    "automated": "40 tests passed; includes 11 cloud regression tests for read/write failures, authorization, concurrent confirmation, repeat requests, webhook failure/recovery, HTTP errors, missing auth, pending outbox and failed RPC acknowledgements.",
+    "browser": [
+      "Settings modal rendering and all existing tools",
+      "Escape closes and restores focus",
+      "Target below the highest score rejected",
+      "Target changed to 15, retained after refresh, then restored to 11",
+      "End-game confirmation opens without crashing; cancel preserves game",
+      "History opens, traps keyboard focus and closes with Escape",
+      "Phone modal checked for bounds and scrolling; no elements overflowed dialog",
+      "No browser console errors observed in final checked interactions"
+    ],
+    "http": {
+      "200": [
+        "/",
+        "/umpire",
+        "/modes",
+        "/pikolscore?mode=basic",
+        "/matches"
+      ],
+      "307_to_umpire": [
+        "/player",
+        "/auth/login",
+        "/auth/signup",
+        "/role",
+        "/screen"
+      ],
+      "401_without_auth": [
+        "POST /api/match/lobby",
+        "POST /api/match/results"
+      ]
+    },
+    "limitations": [
+      "No authenticated live cloud mutations, multi-device realtime conflict testing or third-party webhook deliveries performed.",
+      "Microphone permission/capture and hardware speech recognition not activated; parser and controls tested separately.",
+      "Did not confirm destructive End game against the user’s current 4–3 match; opening and cancellation were verified.",
+      "Browser storage quota/offline failure paths not injected in this browser session."
+    ],
+    "cloud_delivery_limit": "Webhook delivery is at-least-once after ambiguous network/receipt failure; the receiver must deduplicate Idempotency-Key. No real external app delivery tested."
+  },
+  "preserved_user_state": "Current game remained paused at 4–3, points-to-win restored to 11."
+}

@@ -1667,3 +1667,17 @@ body {
   background-color: var(--border-divider);
   margin-top: 8px;
 }
+
+/* Light scoring result dialog; other routes retain their existing palette. */
+.scoring-light .ps-victory-card{background:#fff;border-color:#00a99a;color:#001f49}
+.scoring-light .ps-victory-title,.scoring-light .ps-victory-team-name,.scoring-light .ps-victory-team-score{color:#001f49!important}
+.scoring-light .ps-victory-detail,.scoring-light .ps-victory-score-divider{color:#596780}
+.scoring-light .ps-victory-scoreboard{background:#edf7f5;border-color:#cadbd7}
+.scoring-light .ps-victory-btn-primary{background:#008f83;color:white;min-height:48px}
+.scoring-light .ps-victory-btn-secondary,.scoring-light .ps-modal-close-btn{background:#fff;color:#001f49;border-color:#001f49;min-height:48px}
+.scoring-light .ps-modal-close-btn{min-width:48px}
+.scoring-light .ps-victory-trophy-wrap{background:#e3f7f3;color:#008f83}
+.scoring-light .ps-victory-card .dv-overline{color:#008f83}
+.scoring-light [aria-labelledby="abandon-modal-title"]{background:#fff;color:#001f49;border-color:#00a99a}
+.scoring-light [aria-labelledby="abandon-modal-title"] h3{color:#001f49}
+.scoring-light [aria-labelledby="abandon-modal-title"] p{color:#596780}

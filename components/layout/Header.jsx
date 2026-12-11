@@ -1,5 +1,7 @@
 'use client';
 
+import { TV_PAIRING_ENABLED, PLAYER_PORTAL_ENABLED, PLAYER_ENTRY_PATH } from '@/config/features';
+
 import { useState, useEffect, useRef } from 'react';
 import {
   LogOut,
@@ -16,10 +18,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { supabase } from '@/config/supabase';
-import {
-  saveAccountForQuickSwitch,
-  detachActiveSupabaseSession,
-} from '@/lib/auth-session';
+import { endScoringSession } from '@/lib/end-scoring-session';
 import PikolScoreLogo from '@/components/ui/PikolScoreLogo';
 
 export function Header({
@@ -27,7 +26,7 @@ export function Header({
   onOpenQrModal,
   onOpenProjectModal,
   onBack,
-  backLabel = 'Matches',
+  backLabel = 'Scoring modes',
   showMatchLog = true,
   logCount = 0,
   courtNumber = null,
@@ -40,6 +39,7 @@ export function Header({
   syncStatus = 'synced',
   pendingCount = 0,
   isCloudSync = false,
+  statusLabel = 'COURT READY',
   ...rest
 }) {
   const isPlayerProfile = profile?.role === 'player';
@@ -55,7 +55,7 @@ export function Header({
         event.key?.startsWith('sb-') && event.key?.endsWith('-auth-token');
 
       if (isSupabaseToken && event.newValue === null) {
-        window.location.replace(isPlayerProfile ? '/player' : '/umpire');
+        window.location.replace(isPlayerProfile ? PLAYER_ENTRY_PATH : '/umpire');
       }
     };
 
@@ -129,57 +129,15 @@ export function Header({
     new URLSearchParams(window.location.search).get('demo') === '1';
   const isGuestSpectator = Boolean(isGuest) && !profile;
 
-  // 2. Soft Logout + In-Memory Purge & Hard Redirect
+  // Release idle court assignments before ending the browser's scoring session.
   const handleLogout = async () => {
     setMenuOpen(false);
-    if (isDemoSpectator || isGuestSpectator) {
-      if (typeof onLogout === 'function') {
-        try {
-          onLogout();
-        } catch (e) {
-          console.error('onLogout callback error:', e);
-        }
-      }
-      window.location.replace('/umpire');
-      return;
-    }
-
-    if (isPlayerProfile) {
-      try {
-        await supabase.auth.signOut();
-      } catch (err) {
-        console.error('Player sign out error:', err);
-      } finally {
-        window.location.replace('/player');
-      }
-      return;
-    }
-
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (session?.user) {
-        await supabase
-          .from('profiles')
-          .update({ last_active_at: new Date().toISOString() })
-          .eq('id', session.user.id);
-
-        saveAccountForQuickSwitch(session, profile?.full_name);
-      }
-    } catch (err) {
-      console.error('Soft logout preparation warning:', err);
-    } finally {
-      if (typeof onLogout === 'function') {
-        try {
-          onLogout();
-        } catch (e) {
-          console.error('onLogout callback error:', e);
-        }
-      }
-      detachActiveSupabaseSession();
+      if (!isDemoSpectator && !isGuestSpectator) await endScoringSession(supabase);
+      if (typeof onLogout === 'function') onLogout();
       window.location.replace('/umpire');
+    } catch (err) {
+      window.alert(err.message || 'Unable to end your session. Please retry.');
     }
   };
 
@@ -276,6 +234,7 @@ export function Header({
                 onKeyDown={handleMenuKeyDown}
                 className="absolute right-0 top-full z-40 mt-2 w-[260px] rounded-[14px] border border-[#24425E] bg-[#0B2239] dv-top-accent p-2 shadow-2xl"
               >
+                {TV_PAIRING_ENABLED && (
                 <button
                   type="button"
                   role="menuitem"
@@ -289,6 +248,7 @@ export function Header({
                   <Tv size={17} className="shrink-0 text-[#00E5B8]" aria-hidden="true" />
                   <span>Project to Screen</span>
                 </button>
+                )}
 
                 {showMatchLog && (
                   <button
@@ -320,7 +280,7 @@ export function Header({
                   className="flex min-h-[44px] w-full items-center gap-3 rounded-[10px] px-3 text-left text-[14.5px] font-semibold text-[#FFFFFF] hover:bg-[#07192B] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#00E5B8] cursor-pointer bg-transparent border-0"
                 >
                   <LogOut size={17} className="shrink-0 text-[#B0C4D8]" aria-hidden="true" />
-                  <span>Sign out</span>
+                  <span>End session</span>
                 </button>
 
                 <hr className="my-1.5 border-[#11263C]" />
@@ -371,7 +331,7 @@ export function Header({
         {!isCloudSync && (
           <div className="hidden sm:flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#FFFFFF] mr-1">
             <span className="h-1.5 w-1.5 rounded-full bg-[#00E5B8]" aria-hidden="true" />
-            <span>COURT READY</span>
+            <span>{statusLabel}</span>
             <span className="h-3.5 w-px bg-[#24425E] mx-1" aria-hidden="true" />
           </div>
         )}
@@ -417,7 +377,7 @@ export function Header({
           </div>
         )}
 
-        {onOpenProjectModal && !isGuest && (
+        {TV_PAIRING_ENABLED && onOpenProjectModal && !isGuest && (
           <button
             type="button"
             className="ps-pill"
@@ -430,7 +390,7 @@ export function Header({
           </button>
         )}
 
-        {onOpenQrModal && (
+        {PLAYER_PORTAL_ENABLED && onOpenQrModal && (
           <button
             type="button"
             className="ps-pill"
@@ -448,7 +408,7 @@ export function Header({
             type="button"
             className="ps-pill text-[#F47067] hover:border-[#F47067]"
             onClick={onAbandonMatch}
-            title="Abandon this match and free the court"
+            title="Abandon this match"
           >
             Abandon Match
           </button>
@@ -477,12 +437,12 @@ export function Header({
         <button
           type="button"
           onClick={handleLogout}
-          title="Sign out of PikolScore"
+          title="End scoring session"
           className="ps-pill ps-pill-logout"
-          aria-label="Sign out"
+          aria-label="End scoring session"
         >
           <LogOut size={14} aria-hidden="true" />
-          <span>Sign out</span>
+          <span>End session</span>
         </button>
       </div>
     </header>
